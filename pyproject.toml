@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "dedar"
+version = "0.1.0"
+description = "Content-defined-chunking file deduplicator/archiver"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "fastcdc>=1.7.0",
+    "blake3>=1.0.0",
+]
+
+[project.scripts]
+dedar = "dedar.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

@@ -1,0 +1,59 @@
+# Example dedar repository config.
+#
+# Copy this file to `dedar.toml` inside a repo directory (the -d/--dir path
+# passed to `dedar create`/`dedar extract`) to override defaults for that
+# repo. Every key is optional -- omit a key to keep its default. Values
+# here only take effect for `create` (they describe how new data is
+# chunked/stored); `extract` just replays whatever a receipt recorded.
+
+# --- Chunking (FastCDC) ---
+#
+# Target average chunk size in bytes. Smaller chunks find more duplicate
+# data (better dedup ratio) but mean more index rows and more per-chunk
+# overhead; larger chunks are faster with less overhead but coarser dedup.
+# The original tool's own benchmarking notes pointed at 8192 as a sweet
+# spot for its (fixed-size) chunker; FastCDC's variable sizing makes this
+# less sensitive, but 8192 is still a reasonable starting point.
+chunk_avg_size = 8192
+
+# Minimum and maximum chunk size in bytes. Left unset, FastCDC defaults to
+# avg_size/4 and avg_size*8 respectively. Uncomment to override:
+# chunk_min_size = 2048
+# chunk_max_size = 65536
+
+# A run of at least this many consecutive null bytes is forced into its
+# own chunk, acting as a hard resync point. Plain content-defined chunking
+# has a real weakness on data made of many separately-packed segments
+# (tar archives, but really any format that pads/separates segments with
+# nulls): when the same content shows up more than once but preceded by
+# different bytes each time, the chunker needs some bytes to "resync"
+# before its cuts line up, losing some dedup at the start of every
+# duplicate. Forcing a cut at null runs recovers that alignment for any
+# null-padded format, not just tar. Measured on a synthetic tar-like
+# dataset (many files, ~30% exact duplicates): plain FastCDC alone found
+# ~5% savings; with this enabled, ~25%, edging out the original tool's own
+# (tar-only) null-byte hack. Set to 0 to disable and fall back to plain
+# FastCDC.
+null_trigger_size = 32
+
+# --- Shard bucket storage ---
+#
+# Shard data is appended to UUID-named "bucket.<uuid>" files in the repo
+# dir; once a bucket file reaches this size, a new one is started. 256 MiB
+# keeps individual bucket files at a manageable size for copying/backing up
+# without fragmenting into too many small files.
+shard_bucket_max_size = 268_435_456  # 256 MiB
+
+# Maximum number of shard bucket files to keep open for reading at once
+# during `extract` before the reader closes its cache and starts fresh.
+# Only matters for very fragmented repos (many small bucket files).
+max_open_shard_files = 64
+
+# --- Shard index (SQLite) ---
+#
+# Number of new shard-index rows to buffer before committing a batch to
+# index.sqlite3. Higher values commit less often (faster large `create`
+# runs) at the cost of losing more uncommitted index entries if the
+# process is killed mid-run (already-written shard bytes aren't lost --
+# just their index entries, so a retry would just re-write those shards).
+index_commit_batch = 500
