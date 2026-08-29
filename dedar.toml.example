@@ -38,7 +38,7 @@ null_trigger_size = 32
 
 # --- Shard bucket storage ---
 #
-# Shard data is appended to UUID-named "bucket.<uuid>" files in the repo
+# Shard data is appended to integer-named "bucket.<n>" files in the repo
 # dir; once a bucket file reaches this size, a new one is started. 256 MiB
 # keeps individual bucket files at a manageable size for copying/backing up
 # without fragmenting into too many small files.

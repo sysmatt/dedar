@@ -7,7 +7,7 @@ name = "dedar"
 version = "0.1.0"
 description = "Content-defined-chunking file deduplicator/archiver"
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.11"  # config.py uses tomllib, stdlib only since 3.11
 dependencies = [
     "fastcdc>=1.7.0",
     "blake3>=1.0.0",

@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 
 from . import archiver
+from . import extractor_template
 from .repository import Repository
 from .stats import CREATE_COLUMNS, EXTRACT_COLUMNS, Stats
 
@@ -40,6 +41,10 @@ examples:
   # Show throughput on stderr every 5s while it runs (default: every 10s)
   dedar --stats --stats-every 5 create -d ./repo -f backup.receipt.gz -
 
+  # Also write a tiny standalone recovery script needing no dedar/
+  # third-party deps -- keep it alongside REPO+RECEIPT for posterity
+  dedar create -d ./repo -f backup.receipt.gz --generate-extractor recover.py -
+
 --stats columns (TIME/BYTES/RATE/AVG are shown for both create/extract):
   TIME     elapsed time, HH:MM:SS
   BYTES    bytes processed so far (input read for create, output written
@@ -52,6 +57,9 @@ examples:
     WROTE    actual bytes written to new shard buckets
     BUCKETS  new shard bucket files created this run
     NULLS    chunks from a null-run forced cut (see null_trigger_size)
+    COLLISIONS  digest matches whose bytes actually differed (should
+                always be 0); shows n/a with --no-hash-check, since
+                that mode never checks and so can't tell
     SAVE     live dedup ratio: (BYTES - WROTE) / BYTES
   extract only:
     READ     actual bytes read from shard storage
@@ -79,7 +87,12 @@ def build_parser() -> argparse.ArgumentParser:
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     parser.add_argument("-v", "--verbose", action="store_true", help="Info-level logging")
-    parser.add_argument("-D", "--debug", action="store_true", help="Debug-level logging")
+    parser.add_argument(
+        "-D",
+        "--debug",
+        action="store_true",
+        help="Debug-level logging; also shows full tracebacks on errors instead of a one-line message",
+    )
     parser.add_argument(
         "--stats",
         action="store_true",
@@ -121,6 +134,31 @@ def build_parser() -> argparse.ArgumentParser:
         default="-",
         metavar="SOURCE",
         help="File to read, or - to read from stdin (default: -)",
+    )
+    create_p.add_argument(
+        "--no-hash-check",
+        dest="hash_check",
+        action="store_false",
+        default=True,
+        help=(
+            "Trust a digest match as a dedup hit without reading the candidate "
+            "shard back to compare bytes (faster, but a hash collision -- "
+            "astronomically unlikely with BLAKE3, not impossible -- would then "
+            "go undetected instead of being caught and stored separately)"
+        ),
+    )
+    create_p.add_argument(
+        "--generate-extractor",
+        type=Path,
+        metavar="FILE.py",
+        help=(
+            "After creating, also write a tiny standalone Python script to "
+            "FILE.py that can reconstruct this receipt with no dedar package "
+            "or third-party dependencies (stdlib only; skips digest "
+            "verification, which needs BLAKE3). REPO and RECEIPT are embedded "
+            "exactly as given to -d/-f -- relative stays relative, absolute "
+            "stays absolute."
+        ),
     )
 
     extract_p = sub.add_parser(
@@ -168,14 +206,19 @@ def main(argv: list[str] | None = None) -> int:
         level=level, format="%(asctime)s %(levelname)s %(name)s: %(message)s", stream=sys.stderr
     )
 
-    stats_columns = CREATE_COLUMNS if args.command == "create" else EXTRACT_COLUMNS
-    stats = Stats(enabled=args.stats, every_seconds=args.stats_every, columns=stats_columns)
-
     try:
+        stats_columns = CREATE_COLUMNS if args.command == "create" else EXTRACT_COLUMNS
+        stats = Stats(enabled=args.stats, every_seconds=args.stats_every, columns=stats_columns)
+
         with Repository(args.dir) as repo:
             if args.command == "create":
                 source = sys.stdin.buffer if args.source == "-" else args.source
-                archiver.create(repo, args.file, source, stats=stats)
+                archiver.create(repo, args.file, source, stats=stats, hash_check=args.hash_check)
+                if args.generate_extractor:
+                    extractor_template.write(
+                        args.generate_extractor, repo_dir=str(args.dir), receipt=str(args.file)
+                    )
+                    print(f"Wrote standalone extractor: {args.generate_extractor}", file=sys.stderr)
                 return 0
             elif args.command == "extract":
                 ok = archiver.extract(repo, args.file, sys.stdout.buffer, stats=stats)

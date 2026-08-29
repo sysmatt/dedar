@@ -64,6 +64,16 @@ class ShardStore:
         return self._write_bucket_id, offset, len(data), is_new_bucket
 
     def read(self, bucket_id: int, offset: int, length: int) -> bytes:
+        # If this bucket is still the active write target, its Python-level
+        # write buffer may hold bytes not yet visible to a separate read
+        # handle on the same file -- flush before reading. Only relevant
+        # since hash_check can now read a shard back within the same
+        # create() run that's still writing to this same bucket; any
+        # bucket that's already rotated away from is fully flushed and
+        # closed the moment that happens (see _ensure_writer).
+        if bucket_id == self._write_bucket_id and self._write_handle is not None:
+            self._write_handle.flush()
+
         handle = self._read_handles.get(bucket_id)
         if handle is None:
             path = self._bucket_path(bucket_id)

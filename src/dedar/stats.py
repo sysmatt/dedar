@@ -66,7 +66,7 @@ def _human_duration(seconds: float) -> str:
 class Column(NamedTuple):
     key: str  # counter name in Stats.counters, or "_saved" for the derived percent column
     header: str  # short column header label
-    kind: str  # "bytes" | "count" | "percent"
+    kind: str  # "bytes" | "count" | "percent" | "count_or_na"
     width: int
 
 
@@ -82,6 +82,10 @@ CREATE_COLUMNS = [
     Column("bytes_stored", "WROTE", "bytes", 9),
     Column("shard_files_created", "BUCKETS", "count", 7),
     Column("null_cuts", "NULLS", "count", 6),
+    # "count_or_na": renders "n/a" when the key was never touched at all
+    # (--no-hash-check), vs an actual count once hash_check registers it
+    # with a zero-amount incr up front -- see archiver.create.
+    Column("hash_collisions", "COLLISIONS", "count_or_na", 10),
     Column("_saved", "SAVE", "percent", 5),
 ]
 
@@ -170,6 +174,8 @@ class Stats:
                 bytes_stored = self.counters.get("bytes_stored", 0)
                 value = (total_bytes - bytes_stored) / total_bytes * 100 if total_bytes > 0 else 0.0
                 cell = f"{value:.0f}%"
+            elif col.kind == "count_or_na":
+                cell = "n/a" if col.key not in self.counters else _human_count(self.counters[col.key])
             else:
                 raw = self.counters.get(col.key, 0)
                 cell = _human_bytes(raw) if col.kind == "bytes" else _human_count(raw)

@@ -17,23 +17,38 @@ immediately: it only happens once per bucket rotation (roughly once per
 `shard_bucket_max_size` of new data), so the extra commit is cheap, and
 committing it right away means a crash can never cause a later run to be
 handed back an id whose file may already have bytes in it.
+
+`digest` is intentionally NOT a primary key / unique constraint, even
+though in practice it almost always identifies exactly one shard: a
+cryptographic hash collision would mean two genuinely different chunks
+sharing a digest, and the schema needs to be able to represent that (as
+two separate rows) rather than structurally forbid it. archiver.create's
+hash_check reads a candidate's actual bytes back and compares them before
+trusting a digest match; if that ever fails, the new chunk is stored as
+its own row under the same digest rather than silently treated as a
+duplicate. Same approach the original tool used (its schema comment
+called this out explicitly: "-- Not unique!").
 """
 
 from __future__ import annotations
 
 import sqlite3
 from pathlib import Path
-from typing import Optional, Tuple
+from typing import List, Tuple
 
 INDEX_FILENAME = "index.sqlite3"
 
 _SHARDS_SCHEMA = """
 CREATE TABLE IF NOT EXISTS shards (
-    digest BLOB PRIMARY KEY,
+    digest BLOB NOT NULL,
     bucket INTEGER NOT NULL,
     offset INTEGER NOT NULL,
     length INTEGER NOT NULL
 );
+"""
+
+_SHARDS_INDEX_SCHEMA = """
+CREATE INDEX IF NOT EXISTS shards_digest_idx ON shards (digest);
 """
 
 _BUCKETS_SCHEMA = """
@@ -53,19 +68,26 @@ class ShardIndex:
         self.conn.execute("PRAGMA journal_mode=WAL")
         self.conn.execute("PRAGMA synchronous=NORMAL")
         self.conn.execute(_SHARDS_SCHEMA)
+        self.conn.execute(_SHARDS_INDEX_SCHEMA)
         self.conn.execute(_BUCKETS_SCHEMA)
         self.conn.commit()
 
-    def lookup(self, digest: bytes) -> Optional[Tuple[int, int, int]]:
-        row = self.conn.execute(
+    def lookup(self, digest: bytes) -> List[Tuple[int, int, int]]:
+        """Every (bucket, offset, length) stored under `digest`.
+
+        Normally zero or one rows; more than one only happens on a
+        genuine hash collision. Callers that care about that (see
+        archiver.create's hash_check) read each candidate's actual bytes
+        back and compare before trusting a match.
+        """
+        rows = self.conn.execute(
             "SELECT bucket, offset, length FROM shards WHERE digest = ?", (digest,)
-        ).fetchone()
-        return tuple(row) if row else None
+        ).fetchall()
+        return [tuple(row) for row in rows]
 
     def insert(self, digest: bytes, bucket: int, offset: int, length: int) -> None:
         self.conn.execute(
-            "INSERT OR IGNORE INTO shards (digest, bucket, offset, length) "
-            "VALUES (?, ?, ?, ?)",
+            "INSERT INTO shards (digest, bucket, offset, length) VALUES (?, ?, ?, ?)",
             (digest, bucket, offset, length),
         )
         self._pending += 1

@@ -112,7 +112,7 @@ def test_long_null_run_is_capped_at_max_size_per_chunk():
             window_size=5000,  # force multiple refill rounds mid-null-run
         )
     )
-    null_chunks = [c for c in chunks if set(c.data) == {0}]
+    null_chunks = [c for c in chunks if c.is_null]
     assert len(null_chunks) > 1  # the long run got split, not buffered whole
     assert all(c.length <= 2048 for c in null_chunks)
     assert sum(c.length for c in null_chunks) == len(nulls)

@@ -255,3 +255,43 @@ def test_finish_does_not_duplicate_header_when_already_on_a_boundary(capsys):
     stats.finish()
     out = capsys.readouterr().err
     assert out.count("\n") == 2
+
+
+def test_count_or_na_shows_na_when_key_never_touched(capsys):
+    clock = FakeClock()
+    columns = [Column("hash_collisions", "COLLISIONS", "count_or_na", 10)]
+    stats = Stats(enabled=True, every_seconds=1.0, clock=clock, columns=columns)
+    stats.incr("bytes", 10)
+    clock.advance(2)
+    stats.incr("bytes", 10)
+    out = capsys.readouterr().err
+    assert "n/a" in out
+
+
+def test_count_or_na_shows_zero_once_registered(capsys):
+    clock = FakeClock()
+    columns = [Column("hash_collisions", "COLLISIONS", "count_or_na", 10)]
+    stats = Stats(enabled=True, every_seconds=1.0, clock=clock, columns=columns)
+    stats.incr("hash_collisions", 0)  # registered, but no collisions found
+    stats.incr("bytes", 10)
+    clock.advance(2)
+    stats.incr("bytes", 10)
+    out = capsys.readouterr().err
+    assert "n/a" not in out
+    lines = out.rstrip("\n").split("\n")
+    assert lines[-1].rstrip().endswith("0")
+
+
+def test_count_or_na_shows_actual_count(capsys):
+    clock = FakeClock()
+    columns = [Column("hash_collisions", "COLLISIONS", "count_or_na", 10)]
+    stats = Stats(enabled=True, every_seconds=1.0, clock=clock, columns=columns)
+    stats.incr("hash_collisions", 0)
+    stats.incr("hash_collisions", 3)
+    stats.incr("bytes", 10)
+    clock.advance(2)
+    stats.incr("bytes", 10)
+    out = capsys.readouterr().err
+    assert "n/a" not in out
+    lines = out.rstrip("\n").split("\n")
+    assert lines[-1].rstrip().endswith("3")

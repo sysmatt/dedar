@@ -24,14 +24,29 @@ def create(
     source: Union[str, Path, IO[bytes]],
     *,
     stats: Optional[Stats] = None,
+    hash_check: bool = True,
 ) -> str:
     """Chunk, dedup, and store `source`; write a receipt at `receipt_path`.
+
+    A digest match is only trusted as a real dedup hit after reading the
+    candidate shard's actual bytes back and comparing them, unless
+    `hash_check` is False -- BLAKE3 collisions are astronomically
+    unlikely, not impossible, and with no check a collision would mean
+    silent data corruption (wrong bytes served on extract) rather than
+    just a missed dedup opportunity.
 
     Returns the whole-input BLAKE3 hex digest.
     """
     cfg = repo.config
     stats = stats if stats is not None else Stats(enabled=False)
     file_hasher = hashing.new_hasher()
+
+    if hash_check:
+        # Zero-amount incr, purely to register the key's presence in
+        # stats.counters -- the COLLISIONS column uses that (key present
+        # vs absent) to distinguish "checked, found zero" from "didn't
+        # check at all" (--no-hash-check), showing 0 vs n/a accordingly.
+        stats.incr("hash_collisions", 0)
 
     with ReceiptWriter(
         receipt_path,
@@ -56,9 +71,27 @@ def create(
             if chunk.is_null:
                 stats.incr("null_cuts")
 
-            existing = repo.index.lookup(digest)
-            if existing is not None:
-                bucket, offset, length = existing
+            location = None
+            for cand_bucket, cand_offset, cand_length in repo.index.lookup(digest):
+                if not hash_check:
+                    location = (cand_bucket, cand_offset, cand_length)
+                    break
+                candidate = repo.store.read(cand_bucket, cand_offset, cand_length)
+                if candidate == chunk.data:
+                    location = (cand_bucket, cand_offset, cand_length)
+                    break
+                stats.incr("hash_collisions")
+                logger.warning(
+                    "Hash collision: digest %s matches stored shard at "
+                    "bucket=%s offset=%s but bytes differ; storing this "
+                    "chunk as a new, distinct shard under the same digest",
+                    digest.hex(),
+                    cand_bucket,
+                    cand_offset,
+                )
+
+            if location is not None:
+                bucket, offset, length = location
                 stats.incr("chunks_deduped")
             else:
                 bucket, offset, length, is_new_bucket = repo.store.write(chunk.data)
