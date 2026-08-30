@@ -50,8 +50,24 @@ dedar -x -d REPO_DIR -f receipt.gz > SOURCE_FILE
 
 `REPO_DIR` holds the shard index and shard bucket files; it's created if
 it doesn't exist. An optional `dedar.toml` in `REPO_DIR` overrides
-chunking/storage defaults -- see `dedar.toml.example` for the full list
-of options and what they do.
+chunking/storage defaults -- see [Configuration](#configuration) below,
+or copy `dedar.toml.example` as a starting point.
+
+## Configuration
+
+All keys are optional -- omit a key to keep its default. Every key only
+takes effect for `-c` (they describe how new data gets chunked/stored);
+`-x` just replays whatever a receipt recorded.
+
+| Key | Default | Meaning |
+|-----|---------|---------|
+| `chunk_avg_size` | `8192` | Target average chunk size in bytes. Smaller chunks find more duplicate data (better dedup ratio) but mean more index rows and more per-chunk overhead; larger chunks are faster with less overhead but coarser dedup. |
+| `chunk_min_size` | `chunk_avg_size // 4` | Minimum chunk size in bytes. |
+| `chunk_max_size` | `chunk_avg_size * 8` | Maximum chunk size in bytes. |
+| `null_trigger_size` | `32` | A run of at least this many consecutive null bytes is forced into its own chunk, acting as a hard resync point. Plain content-defined chunking has a real weakness on data made of many separately-packed segments (tar archives, but really any format that pads/separates segments with nulls): when the same content shows up more than once but preceded by different bytes each time, the chunker needs some bytes to "resync" before its cuts line up, losing some dedup at the start of every duplicate. Forcing a cut at null runs recovers that alignment for any null-padded format, not just tar. Set to `0` to disable and fall back to plain FastCDC. |
+| `shard_bucket_max_size` | `268435456` (256 MiB) | Shard data is appended to integer-named `bucket.<n>` files in the repo dir; once a bucket file reaches this size, a new one is started. Keeps individual bucket files at a manageable size for copying/backing up, without fragmenting into too many small files. |
+| `max_open_shard_files` | `64` | Maximum number of shard bucket files to keep open for reading at once during `-x`, before the reader closes its cache and starts fresh. Only matters for very fragmented repos (many small bucket files). |
+| `index_commit_batch` | `500` | Number of new shard-index rows to buffer before committing a batch to `index.sqlite3`. Higher values commit less often (faster large `-c` runs) at the cost of losing more uncommitted index entries if the process is killed mid-run -- already-written shard bytes aren't lost, just their index entries, so a retry would just re-write those shards. |
 
 ## Hash collision safety
 
